@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>gpu-load</title></head>
+<body style="margin:0;background:#000">
+<canvas id="c" width="1024" height="768"></canvas>
+<script>
+const gl = document.getElementById('c').getContext('webgl');
+const vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+const fs = `precision highp float;
+uniform float t; uniform vec2 r;
+void main(){
+  vec2 uv = gl_FragCoord.xy / r;
+  float a = 0.0;
+  for (int i = 0; i < 64; i++) {
+    float fi = float(i);
+    a += sin(uv.x * fi * 3.1 + t) * cos(uv.y * fi * 2.7 - t * 1.3);
+    uv = uv * 1.01 + vec2(0.001, 0.0007);
+  }
+  gl_FragColor = vec4(abs(sin(a)), abs(cos(a * 0.7)), abs(sin(a * 1.3)), 1.0);
+}`;
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const ut = gl.getUniformLocation(prog, 't'), ur = gl.getUniformLocation(prog, 'r');
+function frame(ts){ gl.uniform1f(ut, ts * 0.001); gl.uniform2f(ur, 1024, 768); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+</script>
+</body></html>

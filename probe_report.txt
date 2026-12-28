@@ -1,0 +1,32 @@
+== 1. PawnIO ==
+admin: True
+device open: OK
+
+== 2. CPU (AMD family 17h module) ==
+SMN 0x59800 raw=0x790b0000 -> temp=72.00 C (offsetFlag=True rawCalc=121.00)
+CCD temps: (none)
+  SVI +0x8 raw=0x00000000 vddCode=0 -> 1.5500 V
+  SVI +0xc raw=0x00000000 vddCode=0 -> 1.5500 V
+  SVI +0x10 raw=0x00000000 vddCode=0 -> 1.5500 V
+  SVI +0x14 raw=0x00000000 vddCode=0 -> 1.5500 V
+MSR 0xC0010299=0xa1003 esu=16
+pkg energy delta=819758 over 1.50s -> 8.34 W (raw e1=2290607475 e2=2291427233)
+
+== 3. SuperIO scan (LpcIO module) ==
+  ITE entry on 0x2e err: execute ioctl_pio_outb failed err=21
+  WBNT entry on 0x2e err: execute ioctl_pio_outb failed err=21
+  SMSC entry on 0x2e err: execute ioctl_pio_outb failed err=21
+  port 0x2e: no chip
+  ITE entry on 0x4e err: execute ioctl_pio_outb failed err=21
+  WBNT entry on 0x4e err: execute ioctl_pio_outb failed err=21
+  SMSC entry on 0x4e err: execute ioctl_pio_outb failed err=21
+  port 0x4e: no chip
+
+== 5. ACPI EC ports (read-only) ==
+  port 0x62 read 0xff
+  port 0x66 read 0xff
+  ec probe err: PawnIOError('execute ioctl_pio_read failed err=5')
+
+== 4. Storage temperature (IOCTL_STORAGE_QUERY_PROPERTY) ==
+  \\.\PhysicalDrive0: FAIL err=24
+  \\.\PhysicalDrive1: FAIL err=24
