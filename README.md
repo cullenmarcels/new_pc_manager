@@ -78,7 +78,8 @@ node test_page.js <snapshot.json> apu|nvidia|amd-dgpu
 
 ## Known Limits
 
-- Developed on a Beelink SER 5800H (APU iGPU, no Super I/O). Intel CPUs, NVIDIA/AMD discrete GPUs, and Super I/O fan readings are covered by unit tests and simulation only; confirm on a real desktop (e.g. 5950X + RX 560 + MSI X570).
+- Test machines include a Beelink SER 5800H (APU iGPU, no Super I/O) and a desktop with an AMD Ryzen 9 5950X, Radeon RX 6900 XT, and MSI X570 motherboard.
+- Intel CPUs and NVIDIA discrete GPUs are covered by unit tests and simulation. Hardware support and Super I/O fan readings depend on the installed devices and drivers.
 - Without the kernel driver (PawnIO) or without admin rights, CPU temperature/power, CPU current frequency, dynamic memory clock and fan speed use documented fallbacks and label their source.
 - GPU power is available only on AMD discrete cards exposing PMLog ASIC_POWER/GFX_POWER or on NVIDIA cards via NVML; APU iGPUs do not provide it.
 - Port 188 is below 1024; Windows allows binding it. If occupied, the window prompts for a different port.
