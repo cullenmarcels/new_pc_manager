@@ -38,6 +38,11 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from ui_i18n import LANGUAGE_CODES
+
+if os.name == "nt":
+    import msvcrt
+
 # PyInstaller one-file mode: resources unpack to sys._MEIPASS; app dir is where sys.executable lives
 FROZEN = bool(getattr(sys, "frozen", False))
 BASE_DIR = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +58,9 @@ HOST = "0.0.0.0"
 # Persisted config (port, language): %APPDATA%\PC-Monitor\config.json
 # Port precedence: CLI arg > PORT env > config file > default 188
 # --------------------------------------------------------------------------
+_CONFIG_LOCK = threading.RLock()
+
+
 def config_dir():
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.join(base, "PC-Monitor")
@@ -64,7 +72,7 @@ def config_path():
 
 def load_config():
     try:
-        with open(config_path(), "r", encoding="utf-8") as fh:
+        with _CONFIG_LOCK, open(config_path(), "r", encoding="utf-8") as fh:
             d = json.load(fh)
         return d if isinstance(d, dict) else {}
     except Exception:
@@ -72,17 +80,26 @@ def load_config():
 
 
 def save_config(patch):
-    cfg = load_config()
-    cfg.update(patch or {})
     try:
         os.makedirs(config_dir(), exist_ok=True)
-        tmp = config_path() + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(cfg, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, config_path())
+        # A standalone service can share this file with the desktop process.
+        with _CONFIG_LOCK, open(config_path() + ".lock", "a+b") as lock:
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            cfg = load_config()
+            cfg.update(patch or {})
+            tmp = config_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(cfg, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, config_path())
         return True
     except Exception:
         return False
+
+
+def shared_language():
+    lang = load_config().get("lang")
+    return lang if lang in LANGUAGE_CODES else None
 
 
 def valid_port(p):
@@ -3094,6 +3111,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _language_origin(self):
+        port = self.server.server_address[1]
+        host = "127.0.0.1" if port == 80 else f"127.0.0.1:{port}"
+        if self.client_address[0] == "127.0.0.1" and self.headers.get("Host") == host:
+            return f"http://{host}"
+        return None
+
+    def do_POST(self):
+        # Close the connection if the request is rejected before consuming its body.
+        self.close_connection = True
+        if self.path != "/api/language":
+            return self._json(404, {"error": "not found"})
+        origin = self._language_origin()
+        if origin is None or self.headers.get("Origin") != origin:
+            return self._json(403, {"error": "local page required"})
+        if self.headers.get_content_type() != "application/json":
+            return self._json(415, {"error": "JSON required"})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 128:
+                return self._json(400, {"error": "invalid language request"})
+            body = json.loads(self.rfile.read(length))
+        except (ValueError, OSError):
+            return self._json(400, {"error": "invalid language request"})
+        lang = body.get("lang") if isinstance(body, dict) else None
+        if lang not in LANGUAGE_CODES:
+            return self._json(400, {"error": "unsupported language"})
+        if not save_config({"lang": lang}):
+            return self._json(500, {"error": "could not save language"})
+        return self._json(200, {"lang": lang})
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html", "/pc-monitor-workbench.html"):
@@ -3103,6 +3151,12 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._send(500, "page not found on server", "text/plain; charset=utf-8")
             return self._send(200, data, "text/html; charset=utf-8")
+
+        if path == "/api/language":
+            origin = self._language_origin()
+            if origin is None or self.headers.get("Origin") not in (None, origin):
+                return self._json(403, {"error": "local page required"})
+            return self._json(200, {"lang": shared_language()})
 
         if path == "/api/health":
             snap = COLLECTOR.get()
