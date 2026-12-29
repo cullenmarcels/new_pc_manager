@@ -134,6 +134,17 @@ def guess_port():
     return 188
 
 
+def load_desktop_lang(sv):
+    config = sv.load_config() if sv is not None else {}
+    for key in ("lang", "desktopDefaultLang"):
+        if config.get(key) in ui_i18n.LANGUAGE_CODES:
+            return config[key]
+    lang = ui_i18n.windows_display_language()
+    if sv is not None:
+        sv.save_config({"desktopDefaultLang": lang})
+    return lang
+
+
 def probe_service():
     """Probe a running monitor service: returns {"port": int, "lan": str} or None."""
     port = guess_port()
@@ -345,9 +356,6 @@ class AlreadyRunningWindow:
         tk.Label(row, text=APP_TITLE, font=self._font("ui", 13, True), bg=BG, fg=INK).pack(side="left")
         tk.Label(left, text=APP_SUB, font=self._font("mono", 8), bg=BG, fg=DIM).pack(anchor="w", pady=(S(5), 0))
         tk.Label(head, text=APP_VER, font=self._font("mono", 8), bg=BG, fg=DIM).pack(side="right", anchor="n", pady=(S(4), 0))
-        self.lbl_lang = tk.Label(head, text="语言 ▾", font=self._font("ui", 8), bg=BG, fg=MUTED, cursor="hand2")
-        self.lbl_lang.pack(side="right", anchor="n", padx=(0, S(10)), pady=(S(4), 0))
-        self.lbl_lang.bind("<Button-1>", self._popup_lang)
         tk.Frame(rf, bg=LINE, height=1).pack(fill="x", pady=(S(15), S(16)))
 
         # Status area
@@ -677,11 +685,7 @@ class MonitorApp:
         self.f_ui = next((f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI") if f in fams), "Segoe UI")
         self.f_mono = next((f for f in ("Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New") if f in fams), "Consolas")
 
-        try:
-            ui_i18n.set_lang(ui_i18n.load_saved_lang())
-        except Exception:
-            pass
-        self.lang = ui_i18n.get_lang()
+        self.lang = ui_i18n.set_lang(load_desktop_lang(self.sv))
         self._i18n = ui_i18n.WidgetTranslator()
         self._build_window()
         self._i18n.refresh(self.root)
@@ -690,7 +694,8 @@ class MonitorApp:
         self._start_show_watcher()
         self.root.after(80, self._pump)
         self.root.after(120, self._animate)
-        self.root.after(600, self._update_live)
+        if self.sv is not None:
+            self.root.after(1000, self._sync_language)
         if self.start_hidden:
             # Start with Windows: tray only, no main window
             self.hidden = True
@@ -761,6 +766,13 @@ class MonitorApp:
             self._icon_img = None
         tk.Label(title_row, text=APP_TITLE, font=self._font("ui", 13, True), bg=BG, fg=INK).pack(side="left")
         tk.Label(left, text=APP_SUB, font=self._font("mono", 8), bg=BG, fg=DIM).pack(anchor="w", pady=(S(5), 0))
+        self.btn_lang = tk.Button(
+            head, text="语言 ▾", command=self._popup_lang, font=self._font("ui", 8),
+            bg=CARD, fg=INK, activebackground=ORANGE, activeforeground="#1a1206",
+            relief="flat", cursor="hand2", padx=S(6), takefocus=True,
+        )
+        self.btn_lang.pack(side="right", anchor="n")
+        self.btn_lang.bind("<Return>", lambda event: self._popup_lang())
         tk.Label(head, text=APP_VER, font=self._font("mono", 8), bg=BG, fg=DIM).pack(side="right", anchor="n", pady=(S(4), 0))
 
         tk.Frame(root_frame, bg=LINE, height=1).pack(fill="x", pady=(S(15), S(16)))
@@ -785,10 +797,6 @@ class MonitorApp:
         self.lbl_detail = tk.Label(st_r, text="正在准备运行环境…", font=self._font("ui", 9), bg=BG, fg=MUTED,
                                    anchor="w", justify="left", wraplength=inner - S(30))
         self.lbl_detail.pack(anchor="w", pady=(S(5), 0))
-        # Live CPU current frequency (refreshed every second from collector snapshot; same source as the page CPU card)
-        self.lbl_live = tk.Label(st_r, text="CPU 当前频率 —", font=self._font("mono", 10, True), bg=BG, fg=ORANGE,
-                                 anchor="w")
-        self.lbl_live.pack(anchor="w", pady=(S(6), 0))
 
         # ---- Address card
         card = tk.Frame(root_frame, bg=CARD2, highlightbackground=LINE, highlightthickness=1)
@@ -892,36 +900,43 @@ class MonitorApp:
         except Exception:
             pass
 
-    def _popup_lang(self, ev=None):
+    def _popup_lang(self):
         tk = self.tk
+        menu = tk.Menu(self.root, tearoff=0, bg=CARD, fg=INK, activebackground=ORANGE,
+                       activeforeground="#1a1206", bd=0)
+        for code, label in ui_i18n.LANGUAGES:
+            menu.add_command(label=("● " if self.lang == code else "   ") + label,
+                             command=lambda c=code: self._set_lang(c))
         try:
-            m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=INK, activebackground=ORANGE,
-                        activeforeground="#1a1206", bd=0)
-            cur = ui_i18n.get_lang()
-            for code, label in (("zh-CN", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English")):
-                m.add_command(label=("● " if cur == code else "   ") + label,
-                              command=lambda c=code: self._set_lang(c))
-            x = ev.x_root if ev is not None else self.lbl_lang.winfo_rootx()
-            y = ev.y_root if ev is not None else self.lbl_lang.winfo_rooty() + self.lbl_lang.winfo_height()
-            m.tk_popup(x, y)
-        except Exception:
-            pass
+            menu.tk_popup(self.btn_lang.winfo_rootx(),
+                          self.btn_lang.winfo_rooty() + self.btn_lang.winfo_height())
+        finally:
+            menu.grab_release()
 
     def _set_lang(self, code):
-        code = ui_i18n.set_lang(code)
-        self.lang = code
-        if self.sv is not None:
-            try:
-                self.sv.save_config({"lang": code})
-            except Exception:
-                pass
+        if self.sv is not None and not self.sv.save_config({"lang": code}):
+            from tkinter import messagebox
+            messagebox.showerror(tr("语言"), tr("设置失败"), parent=self.root)
+            return
+        self._apply_lang(code)
+
+    def _apply_lang(self, code):
+        if code == self.lang:
+            return
+        self.lang = ui_i18n.set_lang(code)
+        self._i18n.refresh(self.root)
+        if self.hw_win is not None:
+            self.hw_win.refresh()
+        self._rebuild_tray()
+        self._fit_window(recenter=False)
+
+    def _sync_language(self):
         try:
-            self._i18n.refresh(self.root)
-            if self.hw_win is not None:
-                self.hw_win.refresh()
-            self._rebuild_tray()
-        except Exception:
-            pass
+            lang = self.sv.shared_language()
+            if lang is not None:
+                self._apply_lang(lang)
+        finally:
+            self.root.after(1000, self._sync_language)
 
     def _fit_window(self, recenter=True):
         """Recompute window size from content; recenter=False keeps the top-left position (used when status text grows)."""
@@ -1182,14 +1197,11 @@ class MonitorApp:
     # ---- Tray
     def _build_tray_menu(self):
         import pystray
-        cur = ui_i18n.get_lang()
+        cur = self.lang
         lang_menu = pystray.Menu(
-            pystray.MenuItem("简体中文", lambda *a: self.q.put(("cmd", "lang:zh-CN")),
-                             checked=lambda item: cur == "zh-CN", radio=True),
-            pystray.MenuItem("繁體中文", lambda *a: self.q.put(("cmd", "lang:zh-Hant")),
-                             checked=lambda item: cur == "zh-Hant", radio=True),
-            pystray.MenuItem("English", lambda *a: self.q.put(("cmd", "lang:en")),
-                             checked=lambda item: cur == "en", radio=True),
+            *(pystray.MenuItem(label, lambda *a, c=code: self.q.put(("cmd", "lang:" + c)),
+                               checked=lambda item, c=code: cur == c, radio=True)
+              for code, label in ui_i18n.LANGUAGES)
         )
         return pystray.Menu(
             pystray.MenuItem(tr("显示主窗口"), lambda *a: self.q.put(("cmd", "show")), default=True),
@@ -1495,25 +1507,6 @@ class MonitorApp:
             pass
         self.root.after(140 if self.state == "starting" else 500, self._animate)
 
-    def _update_live(self):
-        """Refresh the CPU current frequency in the main window every second."""
-        try:
-            col = getattr(self.sv, "COLLECTOR", None) if self.sv is not None else None
-            snap = col.get() if col is not None else None
-            if snap:
-                c = snap.get("cpu") or {}
-                if c.get("freqMhz") is not None:
-                    txt = "CPU 当前频率 %d MHz" % int(round(c["freqMhz"]))
-                else:
-                    txt = "CPU 当前频率 —"
-                self.lbl_live.configure(text=txt)
-        except Exception:
-            pass
-        try:
-            self.root.after(1000, self._update_live)
-        except Exception:
-            pass
-
     # ---- Startup flow
     def _start_worker(self):
         threading.Thread(target=self._worker, daemon=True, name="pcmon-startup").start()
@@ -1706,16 +1699,17 @@ class MonitorApp:
 
 def main():
     try:
-        try:
-            ui_i18n.set_lang(ui_i18n.load_saved_lang())
-        except Exception:
-            pass
         if not acquire_single_instance():
             if "--autostart" in sys.argv:
                 # Auto-start at logon with an instance already running: exit silently
                 return
             # An instance is running: restore its main window and show the Already Running notice
             signal_existing_instance()
+            try:
+                import server as sv
+            except ImportError:
+                sv = None
+            ui_i18n.set_lang(load_desktop_lang(sv))
             info = probe_service()
             AlreadyRunningWindow(info).run()
             return

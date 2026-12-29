@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Compatibility self-tests: fake NVML / fake ADL dGPU cover NVIDIA, AMD dGPU and APU paths; real local ADL / Intel module exercise fallbacks."""
+import http.client
+import json
 import struct
 import sys
+import tempfile
+import threading
+from unittest.mock import patch
 
+from app import load_desktop_lang
 import server as sv
+import ui_i18n
 
 
 class Fn:
@@ -915,5 +922,50 @@ check("清单：CPU 当前频率行 ok（仅当前频率，不显示倍频/BCLK�
       and "4478 MHz" in R["CPU 当前频率"]["v"]
       and "倍频" not in R["CPU 当前频率"]["v"] and "BCLK" not in R["CPU 当前频率"]["v"], R["CPU 当前频率"])
 
+def check_language_preferences():
+    with tempfile.TemporaryDirectory() as config, patch.object(sv, "config_dir", return_value=config):
+        with patch.object(ui_i18n, "windows_display_language", return_value="zh-Hant"):
+            check("首次桌面启动保存 Windows 显示语言", load_desktop_lang(sv) == "zh-Hant"
+                  and sv.load_config() == {"desktopDefaultLang": "zh-Hant"})
+        with patch.object(ui_i18n, "windows_display_language", return_value="en"):
+            check("Windows 语言变更后保留首次默认语言", load_desktop_lang(sv) == "zh-Hant")
+
+        with sv.ExclusiveHTTPServer(("127.0.0.1", 0), sv.Handler) as httpd:
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            port = httpd.server_address[1]
+            origin = f"http://127.0.0.1:{port}"
+
+            def request(method="GET", lang=None, **headers):
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                try:
+                    body = None if lang is None else json.dumps({"lang": lang})
+                    if method == "POST":
+                        headers["Content-Type"] = "application/json"
+                    connection.request(method, "/api/language", body, headers)
+                    response = connection.getresponse()
+                    return response.status, json.loads(response.read())
+                finally:
+                    connection.close()
+
+            try:
+                check("桌面自动默认值不覆盖本机网页", request() == (200, {"lang": None}))
+                sv.save_config({"port": 188})
+                check("本机网页选择写入桌面配置",
+                      request("POST", "en", Origin=origin) == (200, {"lang": "en"})
+                      and load_desktop_lang(sv) == "en" and sv.load_config().get("port") == 188)
+                sv.save_config({"lang": "zh-CN"})
+                check("桌面选择可供本机网页读取", request() == (200, {"lang": "zh-CN"}))
+                check("仅接受本机同源页面提交有效语言",
+                      request("POST", "en", Origin=origin, Host=f"localhost:{port}")[0] == 403
+                      and request("POST", "en")[0] == 403
+                      and request("POST", "fr", Origin=origin)[0] == 400
+                      and sv.shared_language() == "zh-CN")
+            finally:
+                httpd.shutdown()
+                thread.join()
+
+
+check_language_preferences()
 print("\n结果：%s" % ("全部通过" if not fails else "失败 %s" % fails))
 sys.exit(1 if fails else 0)

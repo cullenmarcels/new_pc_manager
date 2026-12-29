@@ -644,6 +644,10 @@ table.comp{width:100%;min-width:820px;border-collapse:collapse;table-layout:fixe
     var DATA = I18N_DATA;
     var KEY = 'pcmon_lang';
     var lang = 'zh-CN';
+    var localPage = typeof location !== 'undefined' &&
+      location.protocol === 'http:' && location.hostname === '127.0.0.1';
+    var languageRequestActive = false;
+    var pendingLanguage = null;
     var enKeys = Object.keys(DATA.en).sort(function(a,b){ return b.length - a.length; });
     var hantKeys = Object.keys(DATA.hant).sort(function(a,b){ return b.length - a.length; });
     function makeRe(keys){
@@ -741,38 +745,84 @@ table.comp{width:100%;min-width:820px;border-collapse:collapse;table-layout:fixe
         btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     }
-    function set(l){
-      if (l !== 'en' && l !== 'zh-Hant') l = 'zh-CN';
-      lang = l;
-      try { localStorage.setItem(KEY, lang); } catch (e) {}
+    function isSupported(code){
+      return code === 'zh-CN' || code === 'zh-Hant' || code === 'en';
+    }
+    function saveLocalLanguage(code){
+      try { localStorage.setItem(KEY, code); } catch (e) {}
+    }
+    function browserLanguage(){
+      var preferred = typeof navigator === 'undefined' ? '' : navigator.language;
+      var subtags = String(preferred || '').toLowerCase().replace(/_/g, '-').split('-');
+      if (subtags[0] === 'en') return 'en';
+      if (subtags[0] === 'zh' && !subtags.includes('hans') &&
+          subtags.slice(1).some(function(tag){ return ['hant', 'tw', 'hk', 'mo'].includes(tag); })) {
+        return 'zh-Hant';
+      }
+      return 'zh-CN';
+    }
+    function set(code){
+      lang = code;
       if (document.documentElement) document.documentElement.lang = lang;
       applyTitle();
       if (document.body) walk(document.body);
       markButtons();
     }
+    async function syncLanguage(){
+      if (languageRequestActive) return;
+      languageRequestActive = true;
+      var selected = pendingLanguage;
+      pendingLanguage = null;
+      try {
+        var options = selected ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang: selected })
+        } : undefined;
+        var response = await fetch('/api/language', options);
+        if (!response.ok) throw new Error('Language request failed');
+        var current = (await response.json()).lang;
+        if (!pendingLanguage && isSupported(current) && current !== lang) set(current);
+      } catch (e) {
+        if (selected && !pendingLanguage) toast('设置失败');
+      } finally {
+        languageRequestActive = false;
+        if (pendingLanguage) syncLanguage();
+      }
+    }
     function init(){
       var saved = null;
       try { saved = localStorage.getItem(KEY); } catch (e) {}
-      if (saved !== 'en' && saved !== 'zh-Hant' && saved !== 'zh-CN') saved = null;
-      try {
-        var q = new URLSearchParams(location.search).get('lang');
-        if (q === 'en' || q === 'zh-Hant' || q === 'zh-CN' || q === 'hant' || q === 'cn') {
-          saved = q === 'hant' ? 'zh-Hant' : (q === 'cn' ? 'zh-CN' : q);
+      if (!isSupported(saved)){
+        saved = browserLanguage();
+        saveLocalLanguage(saved);
+        if (typeof location !== 'undefined'){
+          var query = new URLSearchParams(location.search).get('lang');
+          var linked = query === 'hant' ? 'zh-Hant' : query === 'cn' ? 'zh-CN' : query;
+          if (isSupported(linked)) saved = linked;
         }
-      } catch (e) {}
-      if (!saved){
-        var nav = String((typeof navigator !== 'undefined' && navigator.language) || '').toLowerCase();
-        saved = /^zh-(tw|hk|mo|hant)/.test(nav) ? 'zh-Hant' : 'zh-CN';
       }
       set(saved);
       startObserver();
       var seg = document.getElementById('langSeg');
       if (seg) seg.addEventListener('click', function(e){
         var b = e.target && e.target.closest ? e.target.closest('button[data-lang]') : null;
-        if (b) set(b.getAttribute('data-lang'));
+        var selected = b && b.getAttribute('data-lang');
+        if (!isSupported(selected)) return;
+        if (localPage){
+          pendingLanguage = selected;
+          syncLanguage();
+        } else {
+          saveLocalLanguage(selected);
+          set(selected);
+        }
       });
+      if (localPage){
+        syncLanguage();
+        setInterval(syncLanguage, 1000);
+      }
     }
-    return { init: init, set: set, get: function(){ return lang; }, translate: translate };
+    return { init: init, get: function(){ return lang; }, translate: translate };
   })();
 
   /* ============ Helpers ============ */

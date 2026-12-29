@@ -2,6 +2,7 @@
 // Usage: node test_page.js <snapshot.json> [nvidia|amd-dgpu]
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 
 const html = fs.readFileSync(path.join(__dirname, 'pc-monitor-workbench.html'), 'utf8');
 const m = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
@@ -10,6 +11,7 @@ const code = m[1];
 
 const snap = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const mode = process.argv[3] || 'apu';
+const localPage = process.argv[4] === 'local';
 if (mode === 'nvidia') {
   Object.assign(snap.gpu, {
     name: 'NVIDIA GeForce RTX 4070', temp: 66, power: 123.5, powerSource: 'NVIDIA NVML',
@@ -84,10 +86,30 @@ global.document = {
 };
 global.window = { addEventListener() {}, devicePixelRatio: 1, ResizeObserver: undefined, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 global.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
-global.localStorage = { getItem() { return null; }, setItem() {} };
-const realSetInterval = global.setInterval;
-global.setInterval = () => 0;
-global.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(snap) });
+global.location = new URL(localPage ? 'http://127.0.0.1:188/' : 'http://192.0.2.1:188/');
+const browserLocale = { apu: 'en-GB', nvidia: 'zh-Hant-HK', 'amd-dgpu': 'fr-FR' }[mode] || 'en-GB';
+const browserDefault = { apu: 'en', nvidia: 'zh-Hant', 'amd-dgpu': 'zh-CN' }[mode] || 'en';
+Object.defineProperty(global, 'navigator', { value: { language: browserLocale }, configurable: true });
+global.document.documentElement = { lang: '' };
+const storage = new Map();
+global.localStorage = {
+  getItem(key) { return storage.get(key) ?? null; },
+  setItem(key, value) { storage.set(key, value); },
+};
+const timers = [];
+global.setInterval = (callback) => timers.push(callback);
+const langSeg = global.document.getElementById('langSeg');
+let clickLanguage;
+langSeg.addEventListener = (type, callback) => { if (type === 'click') clickLanguage = callback; };
+let sharedLanguage = null;
+let languageRequests = 0;
+global.fetch = async (url, options) => {
+  if (url !== '/api/language') return { ok: true, status: 200, json: async () => snap };
+  languageRequests++;
+  if (options?.method === 'POST') sharedLanguage = JSON.parse(options.body).lang;
+  const lang = sharedLanguage;
+  return { ok: true, status: 200, json: async () => ({ lang }) };
+};
 
 const errors = [];
 process.on('uncaughtException', (e) => { errors.push(String(e && e.stack || e)); });
@@ -99,7 +121,32 @@ try {
   process.exit(1);
 }
 
-setTimeout(() => {
+async function checkLanguage() {
+  assert.equal(document.documentElement.lang, browserDefault);
+  assert.equal(storage.get('pcmon_lang'), browserDefault);
+  const selected = browserDefault === 'en' ? 'zh-Hant' : 'en';
+  clickLanguage({ target: { closest: () => ({ getAttribute: () => selected }) } });
+  await new Promise(setImmediate);
+  assert.equal(document.documentElement.lang, selected);
+  if (localPage) {
+    assert.equal(sharedLanguage, selected);
+    assert.equal(storage.get('pcmon_lang'), browserDefault);
+    sharedLanguage = 'zh-CN';
+    timers[0]();
+    await new Promise(setImmediate);
+    assert.equal(document.documentElement.lang, 'zh-CN');
+  } else {
+    assert.equal(languageRequests, 0);
+    assert.equal(storage.get('pcmon_lang'), selected);
+  }
+}
+
+setTimeout(async () => {
+  try {
+    await checkLanguage();
+  } catch (error) {
+    errors.push(String(error.stack || error));
+  }
   const pwr = elems['t-gpu-pwr'];
   const cool = elems['t-gpu-cool'];
   const model = elems['doc:#compBody tr[data-row="gpu"]'] && elems['doc:#compBody tr[data-row="gpu"]']._qs['.comp-model'];
@@ -113,6 +160,7 @@ setTimeout(() => {
   const htmlStr = iface ? iface.innerHTML : '';
   console.log(JSON.stringify({
     mode,
+    language: { localPage, browserDefault, current: document.documentElement.lang },
     errors,
     gpuPowerCell: pwr ? pwr.textContent : null,
     gpuPowerIsNA: pwr ? pwr.classList.contains('na') : null,

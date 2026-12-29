@@ -15,13 +15,14 @@ Sensors are read directly (no HWiNFO / AIDA64 dependency); values that cannot be
 
 The UI supports **Simplified Chinese / Traditional Chinese / English** at runtime (no restart needed):
 
-- **Web dashboard**: use the three-button language selector in the top bar (`zh-CN` / `zh-Hant` / `en`), or append `?lang=en`, `?lang=zh-Hant`, `?lang=zh-CN`. The choice is stored in `localStorage` (`pcmon_lang`); default follows the browser locale (zh-TW/HK/MO → Traditional Chinese).
-- **Desktop app**: click the language link in the top-right corner of the main window, or use the tray menu `Language` submenu with radio items (Simplified Chinese / Traditional Chinese / English). The choice is persisted as `lang` in `%APPDATA%\PC-Monitor\config.json` and applied to the main window, Hardware Inventory panel, tray menu, notifications and window titles.
+- On first launch, the desktop app uses the current Windows user's display language. On first visit, the dashboard uses the browser's preferred language. Unsupported languages fall back to Simplified Chinese.
+- Use the desktop window's top-right language button or the tray's **Language** menu. The desktop app and the dashboard opened via **Open Monitor Page** share the last manual choice, which is saved in `%APPDATA%\PC-Monitor\config.json` and applied while both are running.
+- Dashboards opened via a LAN address store their language in the current browser. Use the three-button selector in the dashboard's top bar to switch languages.
 - Source strings remain Simplified Chinese in code; `i18n.json` maps them to English phrases and Traditional Chinese characters/terms at runtime. Code comments and docstrings are in English.
 
 ## Features
 
-- **Desktop window** (`app.py`, tkinter + pystray tray): staged startup status, uptime, LAN/local address cards, service port setting, sensor access list, live "CPU Current Frequency xxxx MHz", "Start with Windows" toggle, Hardware Inventory panel (three groups + re-detect + export diagnostics), single-instance detection and window restore.
+- **Desktop window** (`app.py`, tkinter + pystray tray): staged startup status, uptime, LAN/local address cards, service port setting, sensor access list, "Start with Windows" toggle, Hardware Inventory panel (three groups + re-detect + export diagnostics), single-instance detection and window restore.
 - **Web workbench** (`pc-monitor-workbench.html`, served by `server.py`):
   - CPU card: temperature / load / package power plus fan speed in the subtitle; second line "Current Frequency xxxx MHz".
   - Memory card: usage plus dynamic memory controller clock (same basis as CPU-Z, e.g. 1592.2 MHz); falls back to the SMBIOS configured value with an explicit label when dynamic clock is unavailable.
@@ -77,7 +78,8 @@ node test_page.js <snapshot.json> apu|nvidia|amd-dgpu
 
 ## Known Limits
 
-- Developed on a Beelink SER 5800H (APU iGPU, no Super I/O). Intel CPUs, NVIDIA/AMD discrete GPUs, and Super I/O fan readings are covered by unit tests and simulation only; confirm on a real desktop (e.g. 5950X + RX 560 + MSI X570).
+- Test machines include a Beelink SER 5800H (APU iGPU, no Super I/O) and a desktop with an AMD Ryzen 9 5950X, Radeon RX 6900 XT, and MSI X570 motherboard.
+- Intel CPUs and NVIDIA discrete GPUs are covered by unit tests and simulation. Hardware support and Super I/O fan readings depend on the installed devices and drivers.
 - Without the kernel driver (PawnIO) or without admin rights, CPU temperature/power, CPU current frequency, dynamic memory clock and fan speed use documented fallbacks and label their source.
 - GPU power is available only on AMD discrete cards exposing PMLog ASIC_POWER/GFX_POWER or on NVIDIA cards via NVML; APU iGPUs do not provide it.
 - Port 188 is below 1024; Windows allows binding it. If occupied, the window prompts for a different port.

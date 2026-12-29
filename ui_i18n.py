@@ -1,11 +1,19 @@
 # -*- coding: utf-8 -*-
 """UI translation helpers for the desktop shell (zh-CN source, zh-Hant / en runtime)."""
+import ctypes
 import json
 import os
 import re
 import sys
+from ctypes import wintypes
 
 _BASE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+LANGUAGES = (
+    ("zh-CN", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+    ("en", "English"),
+)
+LANGUAGE_CODES = tuple(code for code, _ in LANGUAGES)
 _LANG = "zh-CN"
 _DATA = None
 _EN_RE = None
@@ -46,31 +54,43 @@ def get_lang():
 
 def set_lang(lang):
     global _LANG
-    if lang not in ("zh-CN", "zh-Hant", "en"):
+    if lang not in LANGUAGE_CODES:
         lang = "zh-CN"
     _LANG = lang
     return _LANG
 
 
 def normalize_lang(lang):
-    if lang in ("en", "zh-Hant", "zh-CN"):
-        return lang
-    low = str(lang or "").lower()
-    if low.startswith("en"):
+    subtags = str(lang or "").lower().replace("_", "-").split("-")
+    if subtags[0] == "en":
         return "en"
-    if re.match(r"^zh-(tw|hk|mo|hant)", low):
-        return "zh-Hant"
+    if subtags[0] == "zh":
+        if "hans" in subtags[1:]:
+            return "zh-CN"
+        if any(tag in ("hant", "tw", "hk", "mo") for tag in subtags[1:]):
+            return "zh-Hant"
     return "zh-CN"
 
 
-def load_saved_lang():
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    try:
-        with open(os.path.join(base, "PC-Monitor", "config.json"), "r", encoding="utf-8") as fh:
-            d = json.load(fh)
-        return normalize_lang((d or {}).get("lang"))
-    except Exception:
+def windows_display_language():
+    """Map the first language in the current Windows user's display language list."""
+    if sys.platform != "win32":
         return "zh-CN"
+    try:
+        get_languages = ctypes.WinDLL("kernel32").GetUserPreferredUILanguages
+        get_languages.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.ULONG),
+                                  wintypes.LPWSTR, ctypes.POINTER(wintypes.ULONG))
+        get_languages.restype = wintypes.BOOL
+        mui_language_name = 0x8
+        count = wintypes.ULONG()
+        size = wintypes.ULONG()
+        if get_languages(mui_language_name, ctypes.byref(count), None, ctypes.byref(size)) and size.value:
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if get_languages(mui_language_name, ctypes.byref(count), buffer, ctypes.byref(size)):
+                return normalize_lang(buffer.value)
+    except (AttributeError, OSError):
+        pass
+    return "zh-CN"
 
 
 def tr(text, lang=None):
